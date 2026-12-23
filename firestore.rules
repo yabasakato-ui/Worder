@@ -1,0 +1,185 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'projectict81@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128;
+    }
+
+    function isValidLang(lang) {
+      return lang in ['en', 'lg', 'sw', 'fr', 'es', 'de', 'pt', 'ar', 'it', 'nl'];
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if isOwner(userId)
+        && request.resource.data.uid == userId
+        && isValidLang(request.resource.data.uiLanguage)
+        && isValidLang(request.resource.data.gameLanguage);
+      allow update: if (isOwner(userId) && request.resource.data.uid == resource.data.uid) || isAdmin();
+      allow delete: if isOwner(userId) || isAdmin();
+
+      match /vocabulary/{wordKey} {
+        allow read, delete: if isOwner(userId) || isAdmin();
+        allow create, update: if isOwner(userId)
+          && isValidId(wordKey)
+          && request.resource.data.uid == userId
+          && isValidLang(request.resource.data.language);
+      }
+
+      match /achievements/{achievementId} {
+        allow read, delete: if isOwner(userId) || isAdmin();
+        allow create, update: if isOwner(userId)
+          && isValidId(achievementId)
+          && request.resource.data.uid == userId;
+      }
+
+      match /matches/{matchId} {
+        allow read, delete: if isOwner(userId) || isAdmin();
+        allow create: if isOwner(userId)
+          && isValidId(matchId)
+          && request.resource.data.uid == userId
+          && request.resource.data.result in ['win', 'loss', 'draw'];
+        allow update: if false;
+      }
+
+      match /dailyEntries/{dateKey} {
+        allow read, delete: if isOwner(userId) || isAdmin();
+        allow create: if isOwner(userId)
+          && isValidId(dateKey)
+          && request.resource.data.uid == userId;
+        allow update: if isOwner(userId)
+          && request.resource.data.uid == resource.data.uid
+          && request.resource.data.score >= resource.data.score;
+      }
+
+      match /notifications/{notifId} {
+        allow read, delete: if isOwner(userId) || isAdmin();
+        allow create: if isOwner(userId) && request.resource.data.uid == userId;
+        allow update: if isOwner(userId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+      }
+    }
+
+    match /publicProfiles/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if resource.data.showStats == true
+        || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isOwner(userId)
+        && request.resource.data.uid == userId
+        && request.resource.data.rating == 1200
+        && request.resource.data.wins == 0
+        && request.resource.data.losses == 0
+        && request.resource.data.draws == 0;
+      allow update: if isAdmin() || (
+        isOwner(userId)
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.rating >= resource.data.rating - 80
+        && request.resource.data.rating <= resource.data.rating + 80
+        && request.resource.data.wins >= resource.data.wins
+        && request.resource.data.wins <= resource.data.wins + 5
+        && request.resource.data.losses >= resource.data.losses
+        && request.resource.data.losses <= resource.data.losses + 5
+        && request.resource.data.draws >= resource.data.draws
+        && request.resource.data.draws <= resource.data.draws + 5
+      );
+      allow delete: if isOwner(userId) || isAdmin();
+    }
+
+    match /dailyLeaderboard/{entryId} {
+      allow get: if isValidId(entryId);
+      allow list: if resource.data.completed == true;
+      allow create: if isSignedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.completed is bool
+        && request.resource.data.score is number
+        && request.resource.data.score >= 0
+        && request.resource.data.score <= 50000;
+      allow update: if isSignedIn()
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.score >= resource.data.score;
+      allow delete: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+    }
+
+    match /friendRequests/{requestId} {
+      allow get, list: if isSignedIn()
+        && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid || isAdmin());
+      allow create: if isSignedIn()
+        && request.resource.data.fromUid == request.auth.uid
+        && request.resource.data.toUid != request.auth.uid
+        && request.resource.data.status == 'pending';
+      allow update: if isAdmin() || (
+        isSignedIn()
+        && resource.data.toUid == request.auth.uid
+        && resource.data.status == 'pending'
+        && request.resource.data.status in ['accepted', 'rejected']
+      );
+      allow delete: if isSignedIn()
+        && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid || isAdmin());
+    }
+
+    match /tournaments/{tournamentId} {
+      allow get: if isValidId(tournamentId) && (resource.data.isPrivate == false || isSignedIn());
+      allow list: if resource.data.isPrivate == false
+        || (isSignedIn() && resource.data.creatorId == request.auth.uid);
+      allow create: if isSignedIn()
+        && request.resource.data.creatorId == request.auth.uid
+        && request.resource.data.status == 'open'
+        && request.resource.data.participantCount == 1;
+      allow update: if isAdmin() || (
+        isSignedIn()
+        && resource.data.status != 'completed'
+        && (
+          (request.resource.data.participantCount == resource.data.participantCount + 1
+            && request.resource.data.participantCount <= resource.data.maxParticipants
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['participantCount']))
+          || (resource.data.creatorId == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'description']))
+        )
+      );
+      allow delete: if isAdmin() || (isSignedIn() && resource.data.creatorId == request.auth.uid);
+
+      match /participants/{participantId} {
+        allow get: if isValidId(participantId);
+        allow list: if isSignedIn();
+        allow create: if isSignedIn()
+          && participantId == request.auth.uid
+          && request.resource.data.uid == request.auth.uid;
+        allow update: if isAdmin();
+        allow delete: if isAdmin() || (isSignedIn() && participantId == request.auth.uid);
+      }
+    }
+
+    match /customWords/{wordId} {
+      allow get: if isValidId(wordId);
+      allow list: if isValidLang(resource.data.language);
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /reports/{reportId} {
+      allow get, list, update, delete: if isAdmin();
+      allow create: if isSignedIn()
+        && request.resource.data.reporterId == request.auth.uid
+        && request.resource.data.status == 'open';
+    }
+  }
+}

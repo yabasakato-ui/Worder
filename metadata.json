@@ -1,0 +1,6 @@
+{
+  "name": "WORD SWITCH",
+  "description": "Change a letter. Create a word. Challenge your friends. A competitive real-time multiplayer, offline, and multilingual word transformation game.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

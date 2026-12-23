@@ -1,0 +1,267 @@
+{
+  "entities": {
+    "UserPrivate": {
+      "title": "User Private Account",
+      "description": "Private account data and preferences isolated from public profiles.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "uiLanguage": { "type": "string", "enum": ["en", "lg", "sw", "fr", "es", "de", "pt", "ar", "it", "nl"] },
+        "gameLanguage": { "type": "string", "enum": ["en", "lg", "sw", "fr", "es", "de", "pt", "ar", "it", "nl"] },
+        "soundEnabled": { "type": "boolean" },
+        "soundVolume": { "type": "number" },
+        "animationsEnabled": { "type": "boolean" },
+        "reducedMotion": { "type": "boolean" },
+        "notificationsEnabled": { "type": "boolean" },
+        "buttonStyle": { "type": "string", "enum": ["sharp", "rounded", "outline"] },
+        "boardStyle": { "type": "string", "enum": ["classic", "minimal", "tiles"] },
+        "blockedIds": { "type": "array" },
+        "friendIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "uiLanguage", "gameLanguage", "soundEnabled", "animationsEnabled", "reducedMotion", "notificationsEnabled", "createdAt", "updatedAt"]
+    },
+    "PublicProfile": {
+      "title": "Public Player Profile",
+      "description": "Publicly visible player profile and competitive statistics with zero PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "avatarId": { "type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "country": { "type": "string", "maxLength": 60 },
+        "preferredLanguage": { "type": "string", "enum": ["en", "lg", "sw", "fr", "es", "de", "pt", "ar", "it", "nl"] },
+        "themeId": { "type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "rating": { "type": "number" },
+        "wins": { "type": "number" },
+        "losses": { "type": "number" },
+        "draws": { "type": "number" },
+        "totalWords": { "type": "number" },
+        "currentStreak": { "type": "number" },
+        "highestStreak": { "type": "number" },
+        "favoriteMode": { "type": "string", "maxLength": 32 },
+        "xp": { "type": "number" },
+        "level": { "type": "number" },
+        "showCountry": { "type": "boolean" },
+        "showStats": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "avatarId", "preferredLanguage", "themeId", "rating", "wins", "losses", "draws", "totalWords", "currentStreak", "highestStreak", "xp", "level", "showCountry", "showStats", "updatedAt"]
+    },
+    "SavedWord": {
+      "title": "Saved Vocabulary Word",
+      "description": "A word saved to a player's personal learning collection.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "word": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "language": { "type": "string", "enum": ["en", "lg", "sw", "fr", "es", "de", "pt", "ar", "it", "nl"] },
+        "definition": { "type": "string", "maxLength": 320 },
+        "partOfSpeech": { "type": "string", "maxLength": 40 },
+        "pronunciation": { "type": "string", "maxLength": 80 },
+        "example": { "type": "string", "maxLength": 260 },
+        "mastered": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "word", "language", "definition", "mastered", "createdAt"]
+    },
+    "AchievementRecord": {
+      "title": "Achievement Unlock",
+      "description": "Player achievement progress and unlock state.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "achievementId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "progress": { "type": "number" },
+        "unlocked": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "achievementId", "progress", "unlocked", "updatedAt"]
+    },
+    "MatchRecord": {
+      "title": "Match History Record",
+      "description": "Completed match summary for a player.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mode": { "type": "string", "enum": ["offline", "online", "quick", "practice", "daily", "tournament"] },
+        "language": { "type": "string", "enum": ["en", "lg", "sw", "fr", "es", "de", "pt", "ar", "it", "nl"] },
+        "startingWord": { "type": "string", "minLength": 2, "maxLength": 20 },
+        "opponentName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "result": { "type": "string", "enum": ["win", "loss", "draw"] },
+        "endReason": { "type": "string", "maxLength": 80 },
+        "wordCount": { "type": "number" },
+        "ratingDelta": { "type": "number" },
+        "words": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "mode", "language", "startingWord", "opponentName", "result", "endReason", "wordCount", "ratingDelta", "words", "createdAt"]
+    },
+    "DailyEntry": {
+      "title": "Daily Challenge Entry",
+      "description": "Player daily challenge submission.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "dateKey": { "type": "string", "minLength": 8, "maxLength": 12, "pattern": "^[0-9\\-]+$" },
+        "startWord": { "type": "string", "minLength": 2, "maxLength": 16 },
+        "chainLength": { "type": "number" },
+        "score": { "type": "number" },
+        "completed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "dateKey", "startWord", "chainLength", "score", "completed", "createdAt"]
+    },
+    "NotificationItem": {
+      "title": "User Notification",
+      "description": "In-app notification record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["friend", "invite", "match", "tournament", "daily", "achievement", "system"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "type", "title", "body", "read", "createdAt"]
+    },
+    "FriendRequest": {
+      "title": "Friend Request",
+      "description": "Directed social connection request between players.",
+      "type": "object",
+      "properties": {
+        "fromUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "toUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromUsername": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "toUsername": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fromUid", "toUid", "fromUsername", "toUsername", "status", "createdAt", "updatedAt"]
+    },
+    "Tournament": {
+      "title": "Tournament",
+      "description": "Competitive multi-player tournament configuration.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 3, "maxLength": 64 },
+        "description": { "type": "string", "maxLength": 280 },
+        "format": { "type": "string", "enum": ["knockout", "round_robin", "group_knockout"] },
+        "language": { "type": "string", "enum": ["en", "lg", "sw", "fr", "es", "de", "pt", "ar", "it", "nl"] },
+        "maxParticipants": { "type": "number" },
+        "participantCount": { "type": "number" },
+        "status": { "type": "string", "enum": ["open", "active", "completed"] },
+        "isPrivate": { "type": "boolean" },
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorName": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "startDate": { "type": "string", "maxLength": 32 },
+        "endDate": { "type": "string", "maxLength": 32 },
+        "winnerName": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "description", "format", "language", "maxParticipants", "participantCount", "status", "isPrivate", "creatorId", "creatorName", "startDate", "endDate", "createdAt"]
+    },
+    "TournamentParticipant": {
+      "title": "Tournament Participant",
+      "description": "Registered player inside a tournament subcollection.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "rating": { "type": "number" },
+        "wins": { "type": "number" },
+        "points": { "type": "number" },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "rating", "wins", "points", "joinedAt"]
+    },
+    "CustomWord": {
+      "title": "Approved Vocabulary Word",
+      "description": "Admin-managed vocabulary entry for multilingual dictionary expansion.",
+      "type": "object",
+      "properties": {
+        "word": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "language": { "type": "string", "enum": ["en", "lg", "sw", "fr", "es", "de", "pt", "ar", "it", "nl"] },
+        "definition": { "type": "string", "minLength": 2, "maxLength": 320 },
+        "partOfSpeech": { "type": "string", "maxLength": 40 },
+        "example": { "type": "string", "maxLength": 240 },
+        "addedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["word", "language", "definition", "addedBy", "createdAt"]
+    },
+    "AbuseReport": {
+      "title": "Abuse or Cheat Report",
+      "description": "Moderation report submitted by signed-in players.",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "reason": { "type": "string", "enum": ["inappropriate_name", "harassment", "cheating", "spam", "other"] },
+        "details": { "type": "string", "minLength": 4, "maxLength": 500 },
+        "status": { "type": "string", "enum": ["open", "reviewed", "resolved"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterId", "targetName", "reason", "details", "status", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Private user account data and settings accessible only to the owner or admin."
+    },
+    "/publicProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Publicly readable player profiles for leaderboards and friend discovery (no PII)."
+    },
+    "/users/{userId}/vocabulary/{wordKey}": {
+      "schema": { "$ref": "#/entities/SavedWord" },
+      "description": "Player saved vocabulary words."
+    },
+    "/users/{userId}/achievements/{achievementId}": {
+      "schema": { "$ref": "#/entities/AchievementRecord" },
+      "description": "Player achievement progress and unlock flags."
+    },
+    "/users/{userId}/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/MatchRecord" },
+      "description": "Player match history records."
+    },
+    "/users/{userId}/dailyEntries/{dateKey}": {
+      "schema": { "$ref": "#/entities/DailyEntry" },
+      "description": "Player personal daily challenge history."
+    },
+    "/users/{userId}/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "Player in-app notifications."
+    },
+    "/dailyLeaderboard/{entryId}": {
+      "schema": { "$ref": "#/entities/DailyEntry" },
+      "description": "Public daily challenge leaderboard entries (no PII)."
+    },
+    "/friendRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/FriendRequest" },
+      "description": "Friend requests scoped to sender and recipient."
+    },
+    "/tournaments/{tournamentId}": {
+      "schema": { "$ref": "#/entities/Tournament" },
+      "description": "Public and private tournament metadata."
+    },
+    "/tournaments/{tournamentId}/participants/{participantId}": {
+      "schema": { "$ref": "#/entities/TournamentParticipant" },
+      "description": "Registered participants for a tournament."
+    },
+    "/customWords/{wordId}": {
+      "schema": { "$ref": "#/entities/CustomWord" },
+      "description": "Admin-approved dictionary words across languages."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/AbuseReport" },
+      "description": "Player-submitted moderation and anti-cheat reports."
+    }
+  }
+}
