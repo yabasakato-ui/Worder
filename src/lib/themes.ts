@@ -264,11 +264,11 @@ export function applyThemeToDom(themeId: ThemeId) {
 }
 
 export const GENERATED_ASSETS = {
-  heroBanner: '/src/assets/images/word_switch_hero_banner_1798016446372.jpg',
-  tournamentBanner: '/src/assets/images/tournament_trophy_banner_1798016448332.jpg',
-  avatarFox: '/src/assets/images/avatar_emerald_fox_1798016445346.jpg',
-  avatarOwl: '/src/assets/images/avatar_owl_scholar_1798016445920.jpg',
-  avatarFalcon: '/src/assets/images/avatar_falcon_ace_1798016446698.jpg',
+  heroBanner: `${import.meta.env.BASE_URL}src/assets/images/word_switch_hero_banner_1798016446372.jpg`,
+  tournamentBanner: `${import.meta.env.BASE_URL}src/assets/images/tournament_trophy_banner_1798016448332.jpg`,
+  avatarFox: `${import.meta.env.BASE_URL}src/assets/images/avatar_emerald_fox_1798016445346.jpg`,
+  avatarOwl: `${import.meta.env.BASE_URL}src/assets/images/avatar_owl_scholar_1798016445920.jpg`,
+  avatarFalcon: `${import.meta.env.BASE_URL}src/assets/images/avatar_falcon_ace_1798016446698.jpg`,
 };
 
 export interface AvatarOption {
