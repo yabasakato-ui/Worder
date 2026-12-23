@@ -17,9 +17,12 @@ export class WordSwitchSocket {
       return;
     }
     this.intentionalClose = false;
+    const url = this.getSocketUrl();
+    if (!url) {
+      this.setStatus('disconnected');
+      return;
+    }
     this.setStatus('connecting');
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const url = `${protocol}//${window.location.host}/ws`;
 
     try {
       this.ws = new WebSocket(url);
@@ -96,6 +99,9 @@ export class WordSwitchSocket {
 
   send(payload: Record<string, unknown>) {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      if (!this.getSocketUrl()) {
+        return false;
+      }
       if (payload.type !== 'room:heartbeat' && this.pendingQueue.length < 20) {
         this.pendingQueue.push(payload);
       }
@@ -132,6 +138,18 @@ export class WordSwitchSocket {
       this.reconnectTimer = null;
       this.connect();
     }, 2200);
+  }
+
+  private getSocketUrl(): string | null {
+    const configuredUrl = import.meta.env.VITE_WS_URL?.trim();
+    if (configuredUrl) {
+      return configuredUrl;
+    }
+    if (window.location.hostname === 'github.io' || window.location.hostname.endsWith('.github.io')) {
+      return null;
+    }
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${protocol}//${window.location.host}/ws`;
   }
 
   private startHeartbeat() {
