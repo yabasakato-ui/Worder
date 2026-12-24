@@ -291,6 +291,9 @@ export function OnlineLobbyView({
   defaultLang,
   buttonStyle,
   connectionStatus,
+  statusLabel,
+  isSignedIn,
+  onSignInPrompt,
   activeRoom,
   localPlayerId,
   onCreateRoom,
@@ -303,9 +306,12 @@ export function OnlineLobbyView({
   defaultLang: LanguageCode;
   buttonStyle: ButtonStyle;
   connectionStatus: 'connecting' | 'connected' | 'disconnected';
+  statusLabel?: string;
+  isSignedIn: boolean;
+  onSignInPrompt: () => void;
   activeRoom: RoomState | null;
   localPlayerId: string;
-  onCreateRoom: (opts: { language: LanguageCode; wordLength: number; timerSeconds: number | null; isPrivate: boolean }) => void;
+  onCreateRoom: (opts: { customCode?: string; language: LanguageCode; wordLength: number; timerSeconds: number | null; isPrivate: boolean }) => void;
   onJoinRoom: (code: string) => void;
   onToggleReady: (ready: boolean) => void;
   onLeaveRoom: () => void;
@@ -313,6 +319,7 @@ export function OnlineLobbyView({
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }) {
   const [joinCode, setJoinCode] = useState('');
+  const [customCode, setCustomCode] = useState('');
   const [language, setLanguage] = useState<LanguageCode>(defaultLang);
   const [wordLength, setWordLength] = useState(defaultLang === 'ar' ? 3 : 4);
   const [timerSeconds, setTimerSeconds] = useState<number | null>(45);
@@ -320,7 +327,8 @@ export function OnlineLobbyView({
   const [copied, setCopied] = useState(false);
   const btnRadius = getButtonRadiusClass(buttonStyle);
 
-  const shareUrl = activeRoom ? `${window.location.origin}?room=${activeRoom.code}` : '';
+  const shareBase = `${window.location.origin}${window.location.pathname}`;
+  const shareUrl = activeRoom ? `${shareBase}?room=${activeRoom.code}` : '';
   const shareMessage = activeRoom
     ? `Join my WORD SWITCH match! Room code: ${activeRoom.code} — ${shareUrl}`
     : '';
@@ -447,22 +455,35 @@ export function OnlineLobbyView({
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1">
           <h2 className="text-2xl font-display font-bold">Online Multiplayer</h2>
-          <p className="text-sm ws-muted">Real-time server-validated matches with room codes and automatic reconnection.</p>
+          <p className="text-sm ws-muted">Real-time synced matches across phones, GitHub Pages, and desktop with custom or random room codes.</p>
         </div>
         <div className="flex items-center gap-2 text-xs ws-muted">
           {connectionStatus === 'connected' ? (
             <>
               <Wifi className="w-4 h-4 ws-accent-text" />
-              <span>Real-time server ready</span>
+              <span>{statusLabel || 'Online · Real-time ready'}</span>
             </>
           ) : (
             <>
               <WifiOff className="w-4 h-4 text-[var(--ws-warning)]" />
-              <span>{connectionStatus === 'connecting' ? 'Connecting...' : 'Disconnected'}</span>
+              <span>{statusLabel || (connectionStatus === 'connecting' ? 'Connecting...' : 'Offline')}</span>
             </>
           )}
         </div>
       </div>
+
+      {!isSignedIn && (
+        <div className="ws-surface border rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm ws-muted">Sign in with Google to create or join live online rooms with friends.</p>
+          <button
+            type="button"
+            onClick={onSignInPrompt}
+            className={`px-4 h-9 ${btnRadius} ws-accent-bg text-xs font-semibold cursor-pointer whitespace-nowrap`}
+          >
+            Sign in with Google
+          </button>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Quick Match */}
@@ -524,6 +545,17 @@ export function OnlineLobbyView({
               ))}
             </select>
           </label>
+          <label className="block space-y-1 text-xs">
+            <span className="ws-muted">Room code for your friend (optional)</span>
+            <input
+              type="text"
+              value={customCode}
+              maxLength={8}
+              onChange={(e) => setCustomCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
+              placeholder="E.g. FOOD (blank = random)"
+              className="w-full h-10 px-3 rounded-lg ws-surface-2 border border-[var(--ws-border-subtle)] text-sm font-mono-num uppercase tracking-widest focus:border-[var(--ws-accent)] focus:outline-none"
+            />
+          </label>
           <label className="flex items-center gap-2 text-xs ws-muted cursor-pointer">
             <input
               type="checkbox"
@@ -535,8 +567,17 @@ export function OnlineLobbyView({
           </label>
           <button
             type="button"
-            onClick={() => onCreateRoom({ language, wordLength, timerSeconds, isPrivate })}
-            className={`w-full h-11 ${btnRadius} ws-surface-2 border border-[var(--ws-accent)] text-sm font-semibold ws-accent-text hover:opacity-90 cursor-pointer`}
+            disabled={customCode.length > 0 && customCode.length < 4}
+            onClick={() =>
+              onCreateRoom({
+                customCode: customCode.trim() || undefined,
+                language,
+                wordLength,
+                timerSeconds,
+                isPrivate,
+              })
+            }
+            className={`w-full h-11 ${btnRadius} ws-surface-2 border border-[var(--ws-accent)] text-sm font-semibold ws-accent-text hover:opacity-90 cursor-pointer disabled:opacity-40`}
           >
             Create Room
           </button>
@@ -546,13 +587,13 @@ export function OnlineLobbyView({
         <div className="ws-surface border rounded-2xl p-6 flex flex-col justify-between space-y-4">
           <div className="space-y-3">
             <h3 className="text-lg font-display font-semibold">Join With Code</h3>
-            <p className="text-xs ws-muted">Enter the 6-character code shared by your friend.</p>
+            <p className="text-xs ws-muted">Enter the room code shared by your friend (4–8 characters).</p>
             <input
               type="text"
               value={joinCode}
               maxLength={8}
               onChange={(e) => setJoinCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
-              placeholder="E.g. K7M4QX"
+              placeholder="E.g. FOOD"
               className="w-full h-11 px-3.5 rounded-xl ws-surface-2 border border-[var(--ws-border-subtle)] font-mono-num text-center text-lg tracking-widest uppercase focus:border-[var(--ws-accent)] focus:outline-none"
             />
           </div>

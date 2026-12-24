@@ -154,6 +154,7 @@ function clearDisconnectTimer(code: string, playerId: string) {
 }
 
 function createRoomInstance(opts: {
+  customCode?: string;
   language: LanguageCode;
   wordLength: number;
   timerSeconds: number | null;
@@ -161,7 +162,8 @@ function createRoomInstance(opts: {
   mode: 'online' | 'quick';
   startingWord?: string;
 }): RoomState {
-  const code = generateRoomCode();
+  const cleanedCustom = opts.customCode ? opts.customCode.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) : '';
+  const code = cleanedCustom.length >= 4 && !rooms.has(cleanedCustom) ? cleanedCustom : generateRoomCode();
   const custom = getCustomWordsForLang(opts.language);
   let start = opts.startingWord ? normalizeWord(opts.startingWord, opts.language) : '';
   if (!start || start.length < 2 || start.length > 10) {
@@ -629,6 +631,7 @@ wss.on('connection', (ws) => {
 
     if (type === 'room:create') {
       const schema = z.object({
+        customCode: z.string().min(4).max(8).regex(/^[A-Za-z0-9]+$/).optional(),
         language: LANG_ENUM.default('en'),
         wordLength: z.number().int().min(3).max(7).default(4),
         timerSeconds: z.number().int().min(15).max(180).nullable().default(45),
@@ -641,7 +644,16 @@ wss.on('connection', (ws) => {
         return;
       }
 
+      if (parsed.data.customCode) {
+        const wanted = parsed.data.customCode.toUpperCase();
+        if (rooms.has(wanted) && rooms.get(wanted)?.status !== 'finished') {
+          sendJson(ws, { type: 'error', message: `Room code "${wanted}" is already in use. Choose another code.` });
+          return;
+        }
+      }
+
       const room = createRoomInstance({
+        customCode: parsed.data.customCode,
         language: parsed.data.language,
         wordLength: parsed.data.wordLength,
         timerSeconds: parsed.data.timerSeconds,

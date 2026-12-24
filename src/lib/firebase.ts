@@ -38,6 +38,34 @@ export const db =
     : getFirestore(app);
 export const auth = getAuth(app);
 const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export function formatAuthError(err: unknown): string {
+  const code = (err as { code?: string })?.code || '';
+  const msg = err instanceof Error ? err.message : '';
+  if (code) {
+    console.warn('Firebase Auth error:', code, msg);
+  }
+  if (code === 'auth/unauthorized-domain') {
+    return `Domain "${window.location.hostname}" is not authorized in Firebase Console → Authentication → Settings → Authorized domains.`;
+  }
+  if (code === 'auth/operation-not-allowed' || code === 'auth/configuration-not-found') {
+    return 'Enable the Google sign-in provider in Firebase Console → Authentication → Sign-in method.';
+  }
+  if (code === 'auth/popup-blocked') {
+    return 'Sign-in popup was blocked by Chrome. Please allow popups for this site and try again.';
+  }
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return 'Google sign-in was cancelled.';
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'Network error while contacting Google sign-in. Please check your connection.';
+  }
+  if (code === 'auth/internal-error' || msg.includes('missing initial state')) {
+    return 'Browser blocked sign-in state inside an iframe. Try opening the app in a full Chrome tab.';
+  }
+  return `Google sign-in failed${code ? ` (${code})` : ''}. Check Authentication settings in Firebase Console.`;
+}
 
 export const ADMIN_EMAIL = 'projectict81@gmail.com';
 

@@ -51,12 +51,29 @@ import { soundFx } from './lib/sound.ts';
 import { ACHIEVEMENTS, evaluateAchievements, levelFromXp } from './lib/achievements.ts';
 import { gameSocket } from './lib/wsClient.ts';
 import {
+  cancelFirestoreMatchmaking,
+  createFirestoreRoom,
+  declareFirestoreStuck,
+  giveUpFirestoreChallenge,
+  joinFirestoreMatchmaking,
+  joinFirestoreRoom,
+  leaveFirestoreRoom,
+  rematchFirestoreRoom,
+  resignFirestoreRoom,
+  submitFirestoreMove,
+  submitFirestoreProof,
+  subscribeFirestoreRoom,
+  toggleFirestoreReady,
+  type FirestoreRoomDoc,
+} from './lib/onlineRooms.ts';
+import {
   ADMIN_EMAIL,
   auth,
   createTournamentRemote,
   deleteAccountRemote,
   deleteVocabWordRemote,
   ensureUserDocuments,
+  formatAuthError,
   joinTournamentRemote,
   loadDailyLeaderboardRemote,
   loadFriendRequestsRemote,
@@ -180,6 +197,9 @@ function AppContent() {
 
   const [session, setSession] = useState<ActiveGameSession | null>(null);
   const [activeRoom, setActiveRoom] = useState<RoomState | null>(null);
+  const [isOnline, setIsOnline] = useState<boolean>(
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
   const [wsStatus, setWsStatus] = useState<'connecting' | 'connected' | 'disconnected'>('disconnected');
   const [searchingMatch, setSearchingMatch] = useState(false);
   const [queueSize, setQueueSize] = useState(0);
@@ -193,7 +213,20 @@ function AppContent() {
   const [heroImgFailed, setHeroImgFailed] = useState(false);
 
   const botTimerRef = useRef<number | null>(null);
+  const roomUnsubRef = useRef<(() => void) | null>(null);
+  const matchmakingUnsubRef = useRef<(() => void) | null>(null);
+  const recordedMatchIdRef = useRef<string | null>(null);
+  const prevRoomRef = useRef<FirestoreRoomDoc | null>(null);
+  const pendingInviteCodeRef = useRef<string | null>(null);
   const activePlayerId = fbUser?.uid || profile.uid;
+  const onlineConnStatus: 'connecting' | 'connected' | 'disconnected' = isOnline
+    ? 'connected'
+    : 'disconnected';
+  const onlineStatusLabel = !isOnline
+    ? 'Offline · Check your Wi-Fi'
+    : wsStatus === 'connected'
+      ? 'Online · Real-time ready'
+      : 'Online · Real-time ready';
   const isAdmin = Boolean(fbUser?.emailVerified && fbUser?.email === ADMIN_EMAIL);
   const strings = getUiStrings(prefs.uiLanguage);
   const uiMeta = getLanguageMeta(prefs.uiLanguage);
@@ -209,9 +242,10 @@ function AppContent() {
   const notify = useCallback((message: string, tone: 'info' | 'success' | 'error' = 'info') => {
     const id = Date.now() + Math.floor(Math.random() * 1000);
     setToasts((prev) => [...prev.slice(-3), { id, message, tone }]);
+    const duration = tone === 'error' ? 9000 : 3600;
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3600);
+    }, duration);
   }, []);
 
   const pushNotification = useCallback(
@@ -442,131 +476,213 @@ function AppContent() {
     [profile, fbUser]
   );
 
-  // Connect WebSocket for online multiplayer
+  // Track real browser connectivity (Wi-Fi / cellular)
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  // Keep latest callbacks available for Firestore onSnapshot without re-subscribing
+  const recordCompletedMatchRef = useRef(recordCompletedMatch);
+  recordCompletedMatchRef.current = recordCompletedMatch;
+  const activePlayerIdRef = useRef(activePlayerId);
+  activePlayerIdRef.current = activePlayerId;
+  const notifyRef = useRef(notify);
+  notifyRef.current = notify;
+
+  const detachFirestoreRoom = useCallback(() => {
+    if (roomUnsubRef.current) {
+      roomUnsubRef.current();
+      roomUnsubRef.current = null;
+    }
+    prevRoomRef.current = null;
+  }, []);
+
+  const attachFirestoreRoom = useCallback(
+    (code: string) => {
+      detachFirestoreRoom();
+      roomUnsubRef.current = subscribeFirestoreRoom(
+        code,
+        (room) => {
+          if (!room) {
+            setActiveRoom(null);
+            prevRoomRef.current = null;
+            return;
+          }
+          const prev = prevRoomRef.current;
+          prevRoomRef.current = room;
+          setActiveRoom(room);
+
+          if (!prev) {
+            if (room.status === 'playing' || room.status === 'challenge') {
+              setSession(roomToSession(room));
+              setGameFeedback({ tone: 'info', message: `Match started with word ${room.startingWord}.` });
+              setScreen('play');
+            } else if (room.status === 'finished') {
+              setSession(roomToSession(room));
+            }
+            return;
+          }
+
+          if (room.players.length > prev.players.length) {
+            soundFx.play('join');
+            notifyRef.current('Opponent joined the room.', 'success');
+          }
+
+          if (prev.status === 'waiting' && room.status === 'playing') {
+            setSession(roomToSession(room));
+            setGameFeedback({ tone: 'info', message: `Match started with word ${room.startingWord}.` });
+            setScreen('play');
+            soundFx.play('match');
+            return;
+          }
+
+          if (prev.status === 'finished' && room.status === 'playing') {
+            recordedMatchIdRef.current = null;
+            setSession(roomToSession(room));
+            setGameFeedback({ tone: 'info', message: `Rematch started with word ${room.startingWord}.` });
+            setScreen('play');
+            soundFx.play('match');
+            return;
+          }
+
+          if (room.status === 'playing') {
+            setSession(roomToSession(room));
+            if (room.moves.length > prev.moves.length) {
+              const lastMove = room.moves[room.moves.length - 1];
+              if (lastMove.playerId === activePlayerIdRef.current) {
+                soundFx.play('valid');
+                setGameFeedback({ tone: 'success', message: `Valid word accepted: ${lastMove.word}.` });
+              } else {
+                soundFx.play('turn');
+                setGameFeedback({ tone: 'info', message: `${lastMove.playerName} played ${lastMove.word}.` });
+              }
+            }
+          } else if (room.status === 'challenge') {
+            setSession(roomToSession(room));
+            if (prev.status !== 'challenge') {
+              soundFx.play('challenge');
+              setGameFeedback({
+                tone: 'info',
+                message: `${room.challenge?.declaredByName || 'Opponent'} declared I'M STUCK!`,
+              });
+            }
+          } else if (room.status === 'finished') {
+            setSession(roomToSession(room));
+            if (recordedMatchIdRef.current !== room.matchId && room.resultType !== 'cancelled') {
+              recordedMatchIdRef.current = room.matchId;
+              if (room.resultType === 'draw') soundFx.play('draw');
+              else soundFx.play('victory');
+
+              const meId = activePlayerIdRef.current;
+              const opp = room.players.find((p) => p.id !== meId);
+              const result: 'win' | 'loss' | 'draw' =
+                room.resultType === 'draw' ? 'draw' : room.winnerId === meId ? 'win' : 'loss';
+              recordCompletedMatchRef.current({
+                mode: room.mode,
+                language: room.language,
+                startingWord: room.startingWord,
+                opponentName: opp?.name || 'Opponent',
+                result,
+                endReason: room.endReason || 'Match complete.',
+                words: room.usedWords,
+                ratingDelta: room.ratingDeltas?.[meId] || 0,
+                myWordCount: room.moves.filter((m) => m.playerId === meId).length,
+              });
+            }
+          }
+        },
+        (err) => {
+          console.warn('Firestore room subscription error:', err);
+          const msg = err instanceof Error ? err.message : 'Lost connection to room.';
+          notifyRef.current(msg, 'error');
+        }
+      );
+    },
+    [detachFirestoreRoom, roomToSession]
+  );
+
+  // Clean up real-time listeners on unmount
+  useEffect(() => {
+    return () => {
+      detachFirestoreRoom();
+      if (matchmakingUnsubRef.current) {
+        matchmakingUnsubRef.current();
+        matchmakingUnsubRef.current = null;
+      }
+    };
+  }, [detachFirestoreRoom]);
+
+  // Passive WebSocket status listener (skipped automatically on static hosts like GitHub Pages)
   useEffect(() => {
     gameSocket.connect();
     const unsubStatus = gameSocket.subscribeStatus(setWsStatus);
-    const unsubMsg = gameSocket.subscribe((msg) => {
-      const type = String(msg.type || '');
-      if (type === 'error') {
-        notify(String(msg.message || 'Server error'), 'error');
-        soundFx.play('invalid');
-      } else if (type === 'room:state' || type === 'room:player_joined' || type === 'room:player_reconnected') {
-        const room = msg.room as RoomState;
-        if (room) {
-          setActiveRoom(room);
-          gameSocket.setActiveRoom(room.code);
-          if (type === 'room:player_joined') {
-            soundFx.play('join');
-            notify('Opponent joined the room.', 'success');
-          }
-          if (room.status === 'playing' || room.status === 'challenge') {
-            setSession(roomToSession(room));
-          }
-        }
-      } else if (type === 'room:player_disconnected') {
-        const room = msg.room as RoomState;
-        if (room) setActiveRoom(room);
-        notify(`${String(msg.name || 'Opponent')} disconnected. Waiting for reconnection.`, 'info');
-      } else if (type === 'room:started') {
-        const room = msg.room as RoomState;
-        if (room) {
-          setActiveRoom(room);
-          gameSocket.setActiveRoom(room.code);
-          setSession(roomToSession(room));
-          setGameFeedback({ tone: 'info', message: `Match started with word ${room.startingWord}.` });
-          setScreen('play');
-          soundFx.play('match');
-        }
-      } else if (type === 'matchmaking:searching') {
-        setSearchingMatch(true);
-        setQueueSize(Number(msg.queueSize || 1));
-      } else if (type === 'matchmaking:cancelled') {
-        setSearchingMatch(false);
-      } else if (type === 'matchmaking:found') {
-        setSearchingMatch(false);
-        const room = msg.room as RoomState;
-        if (room) {
-          setActiveRoom(room);
-          gameSocket.setActiveRoom(room.code);
-          setSession(roomToSession(room));
-          setScreen('play');
-          soundFx.play('match');
-          notify('Match found! Starting now.', 'success');
-        }
-      } else if (type === 'game:move_accepted') {
-        const room = msg.room as RoomState;
-        if (room) {
-          setActiveRoom(room);
-          setSession(roomToSession(room));
-          setGameFeedback({ tone: 'success', message: 'Valid word accepted.' });
-          soundFx.play('valid');
-        }
-      } else if (type === 'game:move_rejected') {
-        setGameFeedback({ tone: 'error', message: String(msg.message || 'Invalid move.') });
-        soundFx.play('invalid');
-      } else if (type === 'game:challenge_started') {
-        const room = msg.room as RoomState;
-        if (room) {
-          setActiveRoom(room);
-          setSession(roomToSession(room));
-          setGameFeedback({ tone: 'info', message: "Stuck-player challenge started!" });
-          soundFx.play('challenge');
-        }
-      } else if (type === 'room:finished') {
-        const room = msg.room as RoomState;
-        const deltas = (msg.ratingDeltas || {}) as Record<string, number>;
-        if (room) {
-          setActiveRoom(room);
-          setSession(roomToSession(room));
-          gameSocket.setActiveRoom(null);
-          if (room.resultType === 'draw') soundFx.play('draw');
-          else soundFx.play('victory');
-
-          const opp = room.players.find((p) => p.id !== activePlayerId);
-          const result: 'win' | 'loss' | 'draw' =
-            room.resultType === 'draw' ? 'draw' : room.winnerId === activePlayerId ? 'win' : 'loss';
-          recordCompletedMatch({
-            mode: room.mode,
-            language: room.language,
-            startingWord: room.startingWord,
-            opponentName: opp?.name || 'Opponent',
-            result,
-            endReason: room.endReason || 'Match complete.',
-            words: room.usedWords,
-            ratingDelta: deltas[activePlayerId] || 0,
-            myWordCount: room.moves.filter((m) => m.playerId === activePlayerId).length,
-          });
-        }
-      }
-    });
-
     return () => {
       unsubStatus();
-      unsubMsg();
     };
-  }, [activePlayerId, notify, recordCompletedMatch, roomToSession]);
+  }, []);
 
-  // Identify on socket whenever profile updates
-  useEffect(() => {
-    gameSocket.identify({
-      playerId: activePlayerId,
-      name: profile.username,
-      avatarId: profile.avatarId,
-      rating: profile.rating,
-      blockedIds: prefs.blockedIds,
-    });
-  }, [activePlayerId, profile.username, profile.avatarId, profile.rating, prefs.blockedIds]);
+  // Helper to join a Firestore room by code
+  const joinOnlineRoomByCode = useCallback(
+    async (rawCode: string) => {
+      const code = rawCode.trim().toUpperCase();
+      if (!code) return;
+      if (!fbUser) {
+        pendingInviteCodeRef.current = code;
+        notify(`Sign in with Google to join room ${code}.`, 'info');
+        return;
+      }
+      try {
+        const room = await joinFirestoreRoom({
+          roomCode: code,
+          player: {
+            id: fbUser.uid,
+            name: profile.username,
+            avatarId: profile.avatarId,
+            rating: profile.rating,
+          },
+        });
+        setActiveRoom(room);
+        attachFirestoreRoom(room.code);
+        if (room.status === 'playing' || room.status === 'challenge') {
+          setSession(roomToSession(room));
+          setScreen('play');
+        } else {
+          notify(`Joined room ${room.code}!`, 'success');
+        }
+        soundFx.play('join');
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Could not join room.', 'error');
+        soundFx.play('invalid');
+      }
+    },
+    [fbUser, profile.username, profile.avatarId, profile.rating, notify, attachFirestoreRoom, roomToSession]
+  );
 
-  // Check invite link ?room=CODE
+  // Check invite link ?room=CODE (and auto-join once signed in)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const code = params.get('room');
     if (code) {
+      pendingInviteCodeRef.current = code.toUpperCase();
       setScreen('online-lobby');
-      gameSocket.send({ type: 'room:join', roomCode: code.toUpperCase() });
+      window.history.replaceState({}, '', window.location.pathname);
     }
   }, []);
+
+  useEffect(() => {
+    if (!authReady || !pendingInviteCodeRef.current) return;
+    if (!fbUser) return;
+    const code = pendingInviteCodeRef.current;
+    pendingInviteCodeRef.current = null;
+    joinOnlineRoomByCode(code);
+  }, [authReady, fbUser, joinOnlineRoomByCode]);
 
   // Practice Bot automatic turn
   useEffect(() => {
@@ -757,12 +873,23 @@ function AppContent() {
     if (!session || session.status !== 'playing') return;
 
     if (session.mode === 'online' || session.mode === 'quick') {
-      gameSocket.send({
-        type: 'game:submit_word',
+      if (!session.roomCode) return;
+      submitFirestoreMove({
         roomCode: session.roomCode,
-        word: candidate,
-        moveId: `mv_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-      });
+        player: { id: activePlayerId, name: profile.username },
+        candidate,
+        customWords: Object.keys(customDefs),
+      })
+        .then((res) => {
+          if (!res.ok) {
+            soundFx.play('invalid');
+            setGameFeedback({ tone: 'error', message: res.message });
+          }
+        })
+        .catch((err) => {
+          soundFx.play('invalid');
+          setGameFeedback({ tone: 'error', message: err instanceof Error ? err.message : 'Move failed.' });
+        });
       return;
     }
 
@@ -868,7 +995,10 @@ function AppContent() {
   const handleDeclareStuck = () => {
     if (!session || session.status !== 'playing') return;
     if (session.mode === 'online' || session.mode === 'quick') {
-      gameSocket.send({ type: 'game:declare_stuck', roomCode: session.roomCode });
+      if (!session.roomCode) return;
+      declareFirestoreStuck(session.roomCode, activePlayerId, profile.username).catch((err) => {
+        setGameFeedback({ tone: 'error', message: err instanceof Error ? err.message : 'Action failed.' });
+      });
       return;
     }
     const decl = session.players[session.currentPlayerIndex];
@@ -941,7 +1071,23 @@ function AppContent() {
   const handleSubmitProof = (candidate: string) => {
     if (!session || session.status !== 'challenge' || !session.challenge) return;
     if (session.mode === 'online' || session.mode === 'quick') {
-      gameSocket.send({ type: 'game:submit_proof', roomCode: session.roomCode, word: candidate });
+      if (!session.roomCode) return;
+      submitFirestoreProof({
+        roomCode: session.roomCode,
+        player: { id: activePlayerId, name: profile.username },
+        candidate,
+        customWords: Object.keys(customDefs),
+      })
+        .then((res) => {
+          if (!res.ok) {
+            soundFx.play('invalid');
+            setGameFeedback({ tone: 'error', message: res.message });
+          }
+        })
+        .catch((err) => {
+          soundFx.play('invalid');
+          setGameFeedback({ tone: 'error', message: err instanceof Error ? err.message : 'Proof failed.' });
+        });
       return;
     }
     const res = validateMove({
@@ -985,7 +1131,10 @@ function AppContent() {
   const handleGiveUpChallenge = () => {
     if (!session || session.status !== 'challenge') return;
     if (session.mode === 'online' || session.mode === 'quick') {
-      gameSocket.send({ type: 'game:challenge_give_up', roomCode: session.roomCode });
+      if (!session.roomCode) return;
+      giveUpFirestoreChallenge(session.roomCode, profile.username).catch((err) => {
+        setGameFeedback({ tone: 'error', message: err instanceof Error ? err.message : 'Action failed.' });
+      });
       return;
     }
     soundFx.play('draw');
@@ -1011,6 +1160,7 @@ function AppContent() {
   const handleResign = () => {
     if (!session) return;
     if (session.status === 'finished') {
+      detachFirestoreRoom();
       setSession(null);
       setActiveRoom(null);
       gameSocket.setActiveRoom(null);
@@ -1018,7 +1168,10 @@ function AppContent() {
       return;
     }
     if (session.mode === 'online' || session.mode === 'quick') {
-      gameSocket.send({ type: 'room:resign', roomCode: session.roomCode });
+      if (!session.roomCode) return;
+      resignFirestoreRoom(session.roomCode, activePlayerId, profile.username).catch((err) => {
+        setGameFeedback({ tone: 'error', message: err instanceof Error ? err.message : 'Could not resign.' });
+      });
       return;
     }
     const other = session.players[session.currentPlayerIndex === 0 ? 1 : 0];
@@ -1044,7 +1197,11 @@ function AppContent() {
   const handleRematch = () => {
     if (!session) return;
     if (session.mode === 'online' || session.mode === 'quick') {
-      gameSocket.send({ type: 'room:rematch', roomCode: session.roomCode });
+      if (!session.roomCode) return;
+      recordedMatchIdRef.current = null;
+      rematchFirestoreRoom(session.roomCode).catch((err) => {
+        setGameFeedback({ tone: 'error', message: err instanceof Error ? err.message : 'Rematch failed.' });
+      });
       return;
     }
     if (session.mode === 'offline') {
@@ -1108,12 +1265,19 @@ function AppContent() {
       setProfile(synced.profile);
       setPrefs(synced.prefs);
       notify(`Signed in as ${synced.profile.username}.`, 'success');
-    } catch {
-      notify('Google sign-in was cancelled or unavailable.', 'error');
+    } catch (err) {
+      notify(formatAuthError(err), 'error');
     }
   };
 
   const handleSignOut = async () => {
+    detachFirestoreRoom();
+    if (matchmakingUnsubRef.current) {
+      matchmakingUnsubRef.current();
+      matchmakingUnsubRef.current = null;
+    }
+    setSearchingMatch(false);
+    setActiveRoom(null);
     await signOutAccount();
     setFbUser(null);
     notify('Signed out. Offline and guest play remain available.', 'info');
@@ -1414,16 +1578,57 @@ function AppContent() {
           <OnlineLobbyView
             defaultLang={prefs.gameLanguage}
             buttonStyle={prefs.buttonStyle}
-            connectionStatus={wsStatus}
+            connectionStatus={onlineConnStatus}
+            statusLabel={onlineStatusLabel}
+            isSignedIn={Boolean(fbUser)}
+            onSignInPrompt={handleSignInGoogle}
             activeRoom={activeRoom}
             localPlayerId={activePlayerId}
-            onCreateRoom={(opts) => gameSocket.send({ type: 'room:create', ...opts })}
-            onJoinRoom={(code) => gameSocket.send({ type: 'room:join', roomCode: code })}
-            onToggleReady={(ready) => gameSocket.send({ type: 'room:ready', roomCode: activeRoom?.code, ready })}
+            onCreateRoom={async (opts) => {
+              if (!fbUser) {
+                notify('Sign in with Google to create a live room.', 'info');
+                return;
+              }
+              try {
+                const room = await createFirestoreRoom({
+                  customCode: opts.customCode,
+                  language: opts.language,
+                  wordLength: opts.wordLength,
+                  timerSeconds: opts.timerSeconds,
+                  isPrivate: opts.isPrivate,
+                  host: {
+                    id: fbUser.uid,
+                    name: profile.username,
+                    avatarId: profile.avatarId,
+                    rating: profile.rating,
+                  },
+                });
+                recordedMatchIdRef.current = null;
+                setActiveRoom(room);
+                attachFirestoreRoom(room.code);
+                notify(`Room ${room.code} created! Share the code with your friend.`, 'success');
+              } catch (err) {
+                notify(err instanceof Error ? err.message : 'Could not create room.', 'error');
+                soundFx.play('invalid');
+              }
+            }}
+            onJoinRoom={(code) => {
+              joinOnlineRoomByCode(code);
+            }}
+            onToggleReady={(ready) => {
+              if (!activeRoom || !fbUser) return;
+              toggleFirestoreReady(activeRoom.code, fbUser.uid, ready).catch((err) => {
+                notify(err instanceof Error ? err.message : 'Could not update ready state.', 'error');
+              });
+            }}
             onLeaveRoom={() => {
-              gameSocket.send({ type: 'room:leave' });
+              const code = activeRoom?.code;
+              detachFirestoreRoom();
               setActiveRoom(null);
               gameSocket.setActiveRoom(null);
+              if (code && fbUser) {
+                leaveFirestoreRoom(code, fbUser.uid).catch(() => {});
+              }
             }}
             onOpenMatchmaking={() => navClick('matchmaking')}
             onNotify={notify}
@@ -1436,8 +1641,59 @@ function AppContent() {
             buttonStyle={prefs.buttonStyle}
             searching={searchingMatch}
             queueSize={queueSize}
-            onStartSearch={(language, wordLength) => gameSocket.send({ type: 'matchmaking:join', language, wordLength })}
-            onCancel={() => gameSocket.send({ type: 'matchmaking:cancel' })}
+            onStartSearch={async (language, wordLength) => {
+              if (!fbUser) {
+                notify('Sign in with Google to play Quick Match.', 'info');
+                return;
+              }
+              if (matchmakingUnsubRef.current) {
+                matchmakingUnsubRef.current();
+                matchmakingUnsubRef.current = null;
+              }
+              setSearchingMatch(true);
+              setQueueSize(1);
+              try {
+                const unsub = await joinFirestoreMatchmaking({
+                  player: {
+                    id: fbUser.uid,
+                    name: profile.username,
+                    avatarId: profile.avatarId,
+                    rating: profile.rating,
+                  },
+                  language,
+                  wordLength,
+                  blockedIds: prefs.blockedIds,
+                  onQueueCount: setQueueSize,
+                  onMatched: (room) => {
+                    matchmakingUnsubRef.current = null;
+                    setSearchingMatch(false);
+                    recordedMatchIdRef.current = null;
+                    setActiveRoom(room);
+                    attachFirestoreRoom(room.code);
+                    setSession(roomToSession(room));
+                    setScreen('play');
+                    soundFx.play('match');
+                    notify('Match found! Starting now.', 'success');
+                  },
+                  onError: (msg) => {
+                    setSearchingMatch(false);
+                    notify(msg, 'error');
+                  },
+                });
+                matchmakingUnsubRef.current = unsub;
+              } catch (err) {
+                setSearchingMatch(false);
+                notify(err instanceof Error ? err.message : 'Matchmaking failed.', 'error');
+              }
+            }}
+            onCancel={() => {
+              if (matchmakingUnsubRef.current) {
+                matchmakingUnsubRef.current();
+                matchmakingUnsubRef.current = null;
+              }
+              setSearchingMatch(false);
+              if (fbUser) cancelFirestoreMatchmaking(fbUser.uid).catch(() => {});
+            }}
           />
         )}
 
@@ -1450,7 +1706,7 @@ function AppContent() {
             onToggleSound={() => handleUpdatePrefs({ soundEnabled: !prefs.soundEnabled })}
             buttonStyle={prefs.buttonStyle}
             boardStyle={prefs.boardStyle}
-            connectionStatus={wsStatus}
+            connectionStatus={onlineConnStatus}
             feedback={gameFeedback}
             onSubmitWord={handleSubmitWord}
             onDeclareStuck={handleDeclareStuck}
@@ -1462,6 +1718,7 @@ function AppContent() {
             }}
             onSaveWord={handleSaveWord}
             onExit={() => {
+              detachFirestoreRoom();
               setSession(null);
               setActiveRoom(null);
               gameSocket.setActiveRoom(null);
